@@ -74,7 +74,7 @@ final class TouchControls extends View {
     void setControlOpacity(float value){opacity=Math.max(.1f,Math.min(1,value));prefs.edit().putFloat("opacity",opacity).apply();invalidate();}
     void editPositions(){releaseAll();editing=true;invalidate();}
     boolean finishEditing(){if(!editing)return false;editing=false;dragPointer=-1;dragButton=null;dragJoystick=false;savePositions();invalidate();return true;}
-    void resetLayout(){finishEditing();prefs.edit().clear().apply();controlSize=1;opacity=.8f;onSizeChanged(getWidth(),getHeight(),0,0);invalidate();}
+    void resetLayout(){finishEditing();prefs.edit().clear().apply();controlSize=1;stickSize=1;opacity=.8f;onSizeChanged(getWidth(),getHeight(),0,0);invalidate();}
     private float inside(float value,float radius,float edge){return Math.max(radius,Math.min(edge-radius,value));}
     private float buttonScale(Button b){return controlSize*b.size;}
     private float stickScale(){return controlSize*stickSize;}
@@ -106,7 +106,7 @@ final class TouchControls extends View {
             for(Button b:buttons)if(hits(b,x,y)){dragButton=b;offsetX=x-b.x;offsetY=y-b.y;break;}
             if(dragButton==null&&inStickArea(x,y)){dragJoystick=true;offsetX=x-jx;offsetY=y-jy;}
         }else if(a==MotionEvent.ACTION_MOVE){
-            if(dragButton!=null){float r=(dragButton.r+8)*dragButton.size;dragButton.x=inside(x-offsetX,r,width);dragButton.y=inside(y-offsetY,r,height);}
+            if(dragButton!=null){float r=(dragButton.r+8)*buttonScale(dragButton);dragButton.x=inside(x-offsetX,r,width);dragButton.y=inside(y-offsetY,r,height);}
             else if(dragJoystick){float r=STICK_RADIUS*stickScale();jx=inside(x-offsetX,r,width);jy=inside(y-offsetY,r,height);}
         }else if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL||(a==MotionEvent.ACTION_POINTER_UP&&e.getPointerId(e.getActionIndex())==dragPointer)){dragPointer=-1;dragButton=null;dragJoystick=false;savePositions();}
         invalidate();return true;

@@ -6,7 +6,7 @@
 namespace {
 struct GameString { const char *data; unsigned length; char local[16]; };
 // Preserve the overwritten ARM prologue, then resume the original lookup.
-__attribute__((naked)) int original_lookup(const GameString *) {
+__attribute__((naked, target("arm"))) int original_lookup(const GameString *) {
     __asm__ volatile("push {r4-r11, lr}\nsub sp, sp, #0x5c\nldr pc, 1f\n1: .word 0x2f558\n");
 }
 int lookup(const GameString *request) {

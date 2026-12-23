@@ -172,7 +172,7 @@ public final class GameActivity extends SDLActivity {
     private void showElementSizePicker(){
         final int[] elements={-1,13,14,16,41};
         final String[] names={"摇杆","A 键","B 键","地图键","菜单键"};
-        new AlertDialog.Builder(this).setTitle("选择要调整的控件").setItems(names,new DialogInterface.OnClickListener(){public void onClick(DialogInterface dialog,int which){showElementSize(elements[which],names[which]);}}).setNegativeButton("返回",new DialogInterface.OnClickListener(){public void onClick(DialogInterface d,int w){showTouchSettings();}}).show();
+        new AlertDialog.Builder(this).setTitle("选择要调整的控件").setItems(names,new DialogInterface.OnClickListener(){public void onClick(DialogInterface dialog,int which){showElementSize(elements[which],names[which]);}}).setNeutralButton("恢复默认",new DialogInterface.OnClickListener(){public void onClick(DialogInterface d,int w){controls.resetLayout();}}).setNegativeButton("返回",new DialogInterface.OnClickListener(){public void onClick(DialogInterface d,int w){showTouchSettings();}}).show();
     }
     private void showElementSize(final int element,String name){
         LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);int pad=(int)(24*getResources().getDisplayMetrics().density);box.setPadding(pad,pad,pad,0);

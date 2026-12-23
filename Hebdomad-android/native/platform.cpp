@@ -261,37 +261,104 @@ static void GL_APIENTRY crisp_sampling(GLenum target,GLenum name,GLint value){
     }
     glTexParameteri(target,name,value);
 }
-static bool inventory_canvas(){
-    // Original ARM engine: main game phase and the pause-menu substate.
+static bool menu_or_map_active(){
+    // Any in-game/out-of-game menu or map screen (screen 1..16) or title phase.
     const auto game=reinterpret_cast<uintptr_t(*)()>(0xd9a24)();
     if(!game)return false;
     const int phase=*reinterpret_cast<const int*>(game+0xea0);
     const int menu=*reinterpret_cast<const int*>(game+0xb74);
-    return phase==4&&menu>=2&&menu<=10;
+    return menu!=0||phase==1;
+}
+static __attribute__((naked,target("arm"))) void original_draw_3d_item(uintptr_t,int,const void*,const void*){
+    __asm__ volatile(
+        "push {r4-r11,lr}\n"
+        "mov r6,r0\n"
+        "ldr pc,1f\n"
+        ".align 2\n"
+        "1: .word 0xfb9a0\n"
+    );
+}
+static __attribute__((naked,target("arm"))) void original_camera_interp(uintptr_t,float,float*,float*){
+    __asm__ volatile(
+        "vmov.f32 s14, #1.0\n"
+        "vldr s11, [r0, #200]\n"
+        "ldr pc, 1f\n"
+        ".align 2\n"
+        "1: .word 0x6d8ec\n"
+    );
+}
+static void stable_camera_interp(uintptr_t cam,float alpha,float *eye,float *look){
+    // When paused in an in-game menu or map (phase==4, menu!=0), the simulation
+    // freezes prev_cam != cur_cam while render_alpha (game+0xe94) keeps sawtoothing
+    // 0..1 every frame, causing visible background jitter. Pin alpha=1.0 while paused.
+    const auto game=reinterpret_cast<uintptr_t(*)()>(0xd9a24)();
+    if(game&&*reinterpret_cast<const int*>(game+0xea0)==4&&*reinterpret_cast<const int*>(game+0xb74)!=0){
+        alpha=1.f;
+        *reinterpret_cast<float*>(game+0xe94)=1.f;
+    }
+    original_camera_interp(cam,alpha,eye,look);
+}
+static void draw_3d_item_4_3(uintptr_t ui,int item_id,const void *pos,const void *cam){
+    auto *vp=reinterpret_cast<int*>(0x3dec34);
+    const int orig_vp[4]={vp[0],vp[1],vp[2],vp[3]};
+    GLint prev_gl_vp[4]={0,0,0,0};
+    glGetIntegerv(GL_VIEWPORT,prev_gl_vp);
+    if(prev_gl_vp[2]>0&&prev_gl_vp[3]>0){
+        const int box_w=std::min<int>(prev_gl_vp[2],static_cast<int>(std::lround(prev_gl_vp[3]*(4.f/3.f))));
+        const int box_x=prev_gl_vp[0]+(prev_gl_vp[2]-box_w)/2;
+        vp[0]=box_x;vp[1]=prev_gl_vp[1];vp[2]=box_w;vp[3]=prev_gl_vp[3];
+    }
+    original_draw_3d_item(ui,item_id,pos,cam);
+    vp[0]=orig_vp[0];vp[1]=orig_vp[1];vp[2]=orig_vp[2];vp[3]=orig_vp[3];
+    if(prev_gl_vp[2]>0&&prev_gl_vp[3]>0)glViewport(prev_gl_vp[0],prev_gl_vp[1],prev_gl_vp[2],prev_gl_vp[3]);
 }
 static void GL_APIENTRY corrected_matrix(GLint location,GLsizei count,GLboolean transpose,const GLfloat *value){
     if(count==1&&value&&value[15]==1.f&&value[11]==0.f&&value[0]>0.f&&value[0]<0.1f&&value[5]<0.f){
         finish_direct_scene();
-        // The original 320x240 projection already fills its GL viewport.
-        // Keep it for the pause menu so all panels, icons and text share it.
-        if(value[0]==2.f/320.f&&value[5]==-2.f/240.f&&
-           value[12]==-1.f&&value[13]==1.f&&inventory_canvas()){
-            glUniformMatrix4fv(location,count,transpose,value);
-            return;
-        }
+        // Always keep 2D UI (menus, map, HUD, text) centered in 4:3 so
+        // widescreen modes never stretch menus or maps; left/right stay transparent.
         GLfloat adjusted[16];memcpy(adjusted,value,sizeof adjusted);
-        float ratio=(4.f/3)*scene_height/std::max(scene_width,1);
+        float ratio=std::min(1.f,(4.f/3)*scene_height/std::max(scene_width,1));
         adjusted[0]*=ratio;adjusted[12]*=ratio;
         glUniformMatrix4fv(location,count,transpose,adjusted);return;
     }
     glUniformMatrix4fv(location,count,transpose,value);
 }
 static void ui_quad(float *out,float x1,float y1,float x2,float y2,float u1,float v1,float u2,float v2,const float *colour){
-    // Preserve square glyphs and icons, extending only screen-wide backdrops
-    // and letterbox strips into the extra horizontal field of view.
-    if(x1<=8.f&&x1>=0.f&&x2>=312.f&&x2<=320.f&&!inventory_canvas()){
-        float extra=std::max(0.f,(240.f*scene_width/std::max(scene_height,1)-320.f)/2.f);
-        x1-=extra;x2+=extra;
+    // Only touch genuine 320x240 2D UI callers (0x106748/0x1067b8/0x106830).
+    // Leave NDC [-1,+1] FBO blit and post-process/effect callers (0x10e264..0x10f380) untouched!
+    const uintptr_t caller=reinterpret_cast<uintptr_t>(__builtin_return_address(0));
+    if(caller>=0x106748u&&caller<0x1068c0u){
+        if(!menu_or_map_active()){
+            // During active gameplay / room transitions, extend full-width letterbox bars and screen fades.
+            if(x1<=8.f&&x1>=0.f&&x2>=312.f&&x2<=320.f){
+                float extra=std::max(0.f,(240.f*scene_width/std::max(scene_height,1)-320.f)/2.f);
+                x1-=extra;x2+=extra;
+            }
+        } else {
+            // For all menus and map screens (in-game or title), strictly clip X to [0, 320]
+            // so scrollable floor maps and panels stay inside the centered 4:3 frame
+            // while keeping left/right margins transparent over the widescreen 3D scene.
+            if(x2>x1){
+                if(x2<=0.f||x1>=320.f){
+                    x1=x2=0.f;
+                }else{
+                    const float ox1=x1,ox2=x2,ou1=u1,ou2=u2;
+                    const float inv_w=1.f/(ox2-ox1);
+                    if(x1<0.f){x1=0.f;u1=ou1+(ou2-ou1)*((0.f-ox1)*inv_w);}
+                    if(x2>320.f){x2=320.f;u2=ou1+(ou2-ou1)*((320.f-ox1)*inv_w);}
+                }
+            }else if(x1>x2){
+                if(x1<=0.f||x2>=320.f){
+                    x1=x2=0.f;
+                }else{
+                    const float ox1=x1,ox2=x2,ou1=u1,ou2=u2;
+                    const float inv_w=1.f/(ox1-ox2);
+                    if(x2<0.f){x2=0.f;u2=ou2+(ou1-ou2)*((0.f-ox2)*inv_w);}
+                    if(x1>320.f){x1=320.f;u1=ou2+(ou1-ou2)*((320.f-ox2)*inv_w);}
+                }
+            }
+        }
     }
     const float vertices[6][4]={{x1,y1,u1,v1},{x2,y1,u2,v1},{x2,y2,u2,v2},{x1,y1,u1,v1},{x2,y2,u2,v2},{x1,y2,u1,v2}};
     for(int i=0;i<6;i++){float *v=out+i*9;v[0]=vertices[i][0];v[1]=vertices[i][1];v[2]=0;v[3]=vertices[i][2];v[4]=vertices[i][3];memcpy(v+5,colour,4*sizeof(float));}
@@ -476,7 +543,7 @@ static const char *api_names[]={
 };
 static void unsupported_sdl(){port_log("Unavailable SDL API invoked from %p",__builtin_return_address(0));abort();}
 bool install_platform_hooks() {
-    extern void install_map_navigation();install_map_navigation();
+    extern void install_map_doors();install_map_doors();
     extern void install_cover_damage();install_cover_damage();
     extern void install_resource_requests();install_resource_requests();
     extern void install_bitmap_font();install_bitmap_font();
@@ -500,6 +567,8 @@ bool install_platform_hooks() {
     port_patch(0x105dbc,reinterpret_cast<void*>(native_resolution));
     port_patch(0x105edc,reinterpret_cast<void*>(port_wide_resize));
     port_patch(0x100c94,reinterpret_cast<void*>(ui_quad));
+    port_patch(0xfb998,reinterpret_cast<void*>(draw_3d_item_4_3));
+    port_patch(0x6d8e4,reinterpret_cast<void*>(stable_camera_interp));
     port_patch(0x106464,reinterpret_cast<void*>(port_wide_projection));
     port_patch(0xe3cf0,reinterpret_cast<void*>(create_context));
     port_patch(0xe46c8,reinterpret_cast<void*>(destroy_context));

@@ -1,0 +1,163 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - '*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # 固定 APK 签名（PKCS12 Base64），每次编译使用同一签名以便直接覆盖安装
+  # 当前内置的为原仓库 Hebdomad-android/build/development-key.p12
+  # SHA-256: 92:62:62:0F:9C:EA:7B:10:D7:7C:A9:8F:26:DD:D4:37:45:7B:D5:87:3E:00:A9:42:8F:7C:5B:05:21:67:D0:03
+  SIGNING_KEYSTORE_BASE64: |
+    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
+  SIGNING_KEYSTORE_PASS: android
+  SIGNING_KEY_PASS: android
+  SIGNING_KEY_ALIAS: hebdomad-development
+  COMPILE_SDK_VERSION: '35'
+  BUILD_TOOLS_VERSION: 35.0.1
+  NDK_VERSION: 27.3.13750724
+  APK_PATH: Hebdomad-android/build/Hebdomad-1.0.apk
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK and NDK r27d
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+
+          pkgs=()
+          [ -f "$SDK/platforms/android-${COMPILE_SDK_VERSION}/android.jar" ] || pkgs+=("platforms;android-${COMPILE_SDK_VERSION}")
+          [ -d "$SDK/build-tools/${BUILD_TOOLS_VERSION}" ] || pkgs+=("build-tools;${BUILD_TOOLS_VERSION}")
+          [ -d "$SDK/ndk/${NDK_VERSION}" ] || pkgs+=("ndk;${NDK_VERSION}")
+          if [ "${#pkgs[@]}" -gt 0 ]; then
+            echo "Installing SDK packages: ${pkgs[*]}"
+            "$SDKMANAGER" --install "${pkgs[@]}"
+          fi
+
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Prepare fixed signing keystore
+        run: |
+          set -euo pipefail
+          KS_PATH="${RUNNER_TEMP}/fixed-signing.p12"
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KS_PATH"
+          keytool -list -keystore "$KS_PATH" -storepass "$SIGNING_KEYSTORE_PASS"
+          echo "APK_KEYSTORE=$KS_PATH" >> "$GITHUB_ENV"
+
+      - name: Build and sign APK
+        env:
+          APK_KEYSTORE_PASS: ${{ env.SIGNING_KEYSTORE_PASS }}
+          APK_KEY_PASS: ${{ env.SIGNING_KEY_PASS }}
+          APK_KEY_ALIAS: ${{ env.SIGNING_KEY_ALIAS }}
+        run: python3 Hebdomad-android/build.py
+
+      - name: Verify APK signature and write summary
+        run: |
+          set -euo pipefail
+          CERT_INFO="$("$JAVA_HOME/bin/java" -jar "$ANDROID_SDK_ROOT/build-tools/${BUILD_TOOLS_VERSION}/lib/apksigner.jar" verify --verbose --print-certs "$APK_PATH")"
+          echo "$CERT_INFO"
+          APK_SHA256="$(sha256sum "$APK_PATH" | awk '{print $1}')"
+          APK_SIZE="$(du -h "$APK_PATH" | awk '{print $1}')"
+          {
+            echo "### Build Summary"
+            echo "- **APK**: \`$(basename "$APK_PATH")\` (${APK_SIZE})"
+            echo "- **APK SHA-256**: \`${APK_SHA256}\`"
+            echo ""
+            echo "#### Signing Certificate"
+            echo '```text'
+            echo "$CERT_INFO"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hebdomad-1.0-apk
+          path: ${{ env.APK_PATH }}
+          retention-days: 30
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" --clobber
+          else
+            gh release create "$TAG" "$APK_PATH" --title "$TAG" --generate-notes
+          fi
